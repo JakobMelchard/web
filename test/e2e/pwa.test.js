@@ -47,11 +47,14 @@ const serve = () => {
   )
 }
 
-test('install page, worker, offline shell and queued write', async () => {
+test('install page, worker, offline shell and queued write', async (t) => {
   const { server, saved, url } =
     await /** @type {Promise<{ server: import('node:http').Server, saved: string[], url: string }>} */ (
       serve()
     )
+  t.after(() => {
+    server.close()
+  })
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined })
   try {
     const ctx = await browser.newContext()
@@ -105,6 +108,5 @@ test('install page, worker, offline shell and queued write', async () => {
     )
   } finally {
     await browser.close()
-    server.close()
   }
 })
