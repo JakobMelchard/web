@@ -235,6 +235,36 @@ test('a sent op is never sent again', async () => {
   assert.deepEqual(sent, [1])
 })
 
+test('a push during a flush is sent by that run and a concurrent flush shares it', async () => {
+  /** @type {(v?: unknown) => void} */
+  let started = () => {}
+  const start = new Promise((r) => (started = r))
+  /** @type {(v?: unknown) => void} */
+  let release = () => {}
+  const gate = new Promise((r) => (release = r))
+  /** @type {number[]} */
+  const sent = []
+  const send = async (/** @type {number} */ op) => {
+    sent.push(op)
+    if (op === 1) {
+      started()
+      await gate
+    }
+    return ok()
+  }
+  const q = await createQueue({ send, onDrop: drops().onDrop, store: memory() })
+  await q.push(1)
+  await start
+  const first = q.flush()
+  const second = q.flush()
+  assert.equal(second, first)
+  await q.push(2)
+  release()
+  await first
+  assert.deepEqual(sent, [1, 2])
+  assert.equal(q.size(), 0)
+})
+
 test('a store that fails to save does not break the flush or skip onDrop', async () => {
   const replies = [ok(), new Response('stale', { status: 409 })]
   const { sent, send } = sender(() => /** @type {Response} */ (replies.shift()))
