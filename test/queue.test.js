@@ -61,6 +61,9 @@ const drops = () => {
       dropped.push([op, res.status]),
   }
 }
+// true once p has settled after the pending callbacks and a timer tick
+const settled = (/** @type {Promise<unknown>} */ p) =>
+  Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false)))])
 
 test('ops are sent in the order they were pushed', async () => {
   const { sent, send } = sender()
@@ -236,31 +239,40 @@ test('a sent op is never sent again', async () => {
 })
 
 test('a push during a flush is sent by that run and a concurrent flush shares it', async () => {
-  /** @type {(v?: unknown) => void} */
-  let started = () => {}
-  const start = new Promise((r) => (started = r))
-  /** @type {(v?: unknown) => void} */
-  let release = () => {}
-  const gate = new Promise((r) => (release = r))
+  // a hold signals when send reaches it and waits to be released
+  const hold = () => {
+    /** @type {(v?: unknown) => void} */
+    let signal = () => {}
+    const signalled = new Promise((r) => (signal = r))
+    /** @type {(v?: unknown) => void} */
+    let release = () => {}
+    const gate = new Promise((r) => (release = r))
+    return { signal, signalled, release, gate }
+  }
+  const one = hold()
+  const two = hold()
   /** @type {number[]} */
   const sent = []
   const send = async (/** @type {number} */ op) => {
+    const h = op === 1 ? one : two
     sent.push(op)
-    if (op === 1) {
-      started()
-      await gate
-    }
+    h.signal()
+    await h.gate
     return ok()
   }
   const q = await createQueue({ send, onDrop: drops().onDrop, store: memory() })
   await q.push(1)
-  await start
+  await one.signalled
   const first = q.flush()
   const second = q.flush()
-  assert.equal(second, first)
   await q.push(2)
-  release()
-  await first
+  one.release()
+  await two.signalled
+  // op 2 is still in flight, so the run both flushes wait for has not finished
+  assert.equal(await settled(first), false, 'the run is still sending op 2')
+  assert.equal(await settled(second), false, 'the concurrent flush waits for that run')
+  two.release()
+  await Promise.all([first, second])
   assert.deepEqual(sent, [1, 2])
   assert.equal(q.size(), 0)
 })
