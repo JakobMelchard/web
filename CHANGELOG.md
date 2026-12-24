@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.5](https://github.com/JakobMelchard/web/compare/v0.1.4...v0.1.5) (2026-12-24)
+
+
+### Bug Fixes
+
+* **deps:** update cross-spawn, minimatch and semver ([#54](https://github.com/JakobMelchard/web/issues/54)) ([148f86a](https://github.com/JakobMelchard/web/commit/148f86aad004849928106aba35ca81b8b9aadb67))
+* **e2e:** close the test server when Chromium fails to launch ([#53](https://github.com/JakobMelchard/web/issues/53)) ([f36adce](https://github.com/JakobMelchard/web/commit/f36adce17c74bca92aad172b8449feef02f192da))
+
 ## [0.1.4](https://github.com/JakobMelchard/web/compare/v0.1.3...v0.1.4) (2026-11-27)
 
 
