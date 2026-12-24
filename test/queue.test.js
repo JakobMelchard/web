@@ -61,6 +61,9 @@ const drops = () => {
       dropped.push([op, res.status]),
   }
 }
+// true once p has settled after the pending callbacks and a timer tick
+const settled = (/** @type {Promise<unknown>} */ p) =>
+  Promise.race([p.then(() => true), new Promise((r) => setTimeout(() => r(false)))])
 
 test('ops are sent in the order they were pushed', async () => {
   const { sent, send } = sender()
@@ -233,6 +236,60 @@ test('a sent op is never sent again', async () => {
   await q.flush()
   await q.flush()
   assert.deepEqual(sent, [1])
+})
+
+test('a push during a flush is sent by that run and a concurrent flush shares it', async () => {
+  // a run takes the send lock once, so the lock requests count the runs
+  const web = locks()
+  let runs = 0
+  const request = (/** @type {string} */ name, /** @type {() => Promise<unknown>} */ f) => {
+    if (name === 'web-queue-send') runs += 1
+    return web.request(name, f)
+  }
+  // a hold signals when send reaches it and waits to be released
+  const hold = () => {
+    /** @type {(v?: unknown) => void} */
+    let signal = () => {}
+    const signalled = new Promise((r) => (signal = r))
+    /** @type {(v?: unknown) => void} */
+    let release = () => {}
+    const gate = new Promise((r) => (release = r))
+    return { signal, signalled, release, gate }
+  }
+  const one = hold()
+  const two = hold()
+  /** @type {number[]} */
+  const sent = []
+  const send = async (/** @type {number} */ op) => {
+    const h = op === 1 ? one : two
+    sent.push(op)
+    h.signal()
+    await h.gate
+    return ok()
+  }
+  await stub({ navigator: { locks: { request } } }, async () => {
+    const q = await createQueue({ send, onDrop: drops().onDrop, store: memory() })
+    await q.push(1)
+    await one.signalled
+    const before = runs
+    const first = q.flush()
+    const second = q.flush()
+    await q.push(2)
+    one.release()
+    // fail at once if that run ends before it reaches op 2, rather than wait for a send that never comes
+    await Promise.race([
+      two.signalled,
+      Promise.all([first, second]).then(() => assert.fail('the run ended without sending op 2')),
+    ])
+    // op 2 is still in flight, so the run both flushes wait for has not finished
+    assert.equal(await settled(first), false, 'the run is still sending op 2')
+    assert.equal(await settled(second), false, 'the concurrent flush waits for that run')
+    two.release()
+    await Promise.all([first, second])
+    assert.deepEqual(sent, [1, 2])
+    assert.equal(q.size(), 0)
+    assert.equal(runs, before, 'the concurrent flush and the push start no second run')
+  })
 })
 
 test('a store that fails to save does not break the flush or skip onDrop', async () => {
